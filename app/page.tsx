@@ -211,7 +211,7 @@ export default function Home() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const logoMatrixCacheRef = useRef<Map<string, number[][]>>(new Map());
 
-  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(DEFAULT_COORDS);
 
   const [flights, setFlights] = useState<Flight[]>([]);
   const [loadingFlights, setLoadingFlights] = useState<boolean>(true);
@@ -290,6 +290,23 @@ export default function Home() {
     };
   }, [flights]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!("serviceWorker" in navigator)) return;
+
+    void navigator.serviceWorker
+      .getRegistrations()
+      .then((registrations) => Promise.all(registrations.map((registration) => registration.unregister())))
+      .catch(() => undefined);
+
+    if ("caches" in window) {
+      void caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+        .catch(() => undefined);
+    }
+  }, []);
+
   // Fetch flight data based on coordinates
   const fetchFlights = useCallback(async () => {
     if (!coords) return;
@@ -318,15 +335,17 @@ export default function Home() {
       });
       const data = await res.json();
       if (data.success && Array.isArray(data.flights)) {
-        setFlights(data.flights);
-        setActiveFlightIndex(0);
-        lastStateChangeRef.current = Date.now();
+        if (data.flights.length > 0) {
+          setFlights(data.flights);
+          setActiveFlightIndex(0);
+          lastStateChangeRef.current = Date.now();
+        }
       } else {
-        setFlights([]);
+        setFlights((currentFlights) => currentFlights);
       }
     } catch (e: any) {
       console.warn("Could not query live flight API:", e.message || String(e));
-      setFlights([]);
+      setFlights((currentFlights) => currentFlights);
     } finally {
       setLoadingFlights(false);
     }
@@ -485,8 +504,9 @@ export default function Home() {
         // Row 1: Flight Number callsign (Scale 2, starts at y = 2)
         drawScrollString(pixelGrid, activeFlight.callsign, TEXT_X, 2, TEXT_WIDTH, 2, 2);
         
-        // Row 2: Route when known, airline otherwise (Scale 1, starts at y = 18)
-        drawScrollString(pixelGrid, activeFlight.route || activeFlight.airline, TEXT_X, 18, TEXT_WIDTH, 1, 2);
+        // Row 2: Route when known, otherwise the most useful identity for this aircraft.
+        const identityLine = activeFlight.route || (/^N[0-9]/.test(activeFlight.callsign) ? activeFlight.aircraft : activeFlight.airline);
+        drawScrollString(pixelGrid, identityLine, TEXT_X, 18, TEXT_WIDTH, 1, 2);
         
         // Row 3: Real positional telemetry (Scale 1, starts at y = 26)
         const formattedDistance = showImperial
