@@ -488,8 +488,9 @@ export default function Home() {
         for (let row = 0; row < ROWS; row += 2) {
           pixelGrid[row][sweep] = 2;
         }
+        drawString(pixelGrid, "LOADING...", 38, 27, 1, 2);
       } else if (flights.length === 0) {
-        drawString(pixelGrid, "NO FLIGHTS", 38, 27, 1, 2);
+        drawString(pixelGrid, "LOADING...", 38, 27, 1, 2);
       } else if (activeFlight) {
         // --- 2. RENDER ACTIVE FLIGHT DETAILS ---
         const showImperial = Math.floor((Date.now() - lastStateChangeRef.current) / 9000) % 2 === 1;
@@ -645,8 +646,8 @@ export default function Home() {
   }, []);
 
   return (
-    <main className="fixed inset-0 h-dvh w-screen select-none overflow-hidden bg-black touch-none">
-      <div ref={containerRef} className="h-full w-full overflow-hidden bg-black">
+    <main className="flighter-stage select-none bg-black touch-none">
+      <div ref={containerRef} className="flighter-surface bg-black">
         <canvas ref={canvasRef} className="block h-full w-full bg-black" />
       </div>
     </main>

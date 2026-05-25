@@ -142,11 +142,16 @@ const routeMissCache = new Map<string, number>();
 const logoCache = new Map<string, string | null>();
 const airportCache = new Map<string, RoutePoint | null>();
 
+const EXTRA_LOGO_FILENAMES: Record<string, string> = {
+  "allegiant-air": "allegiant-air.svg",
+  vivaaerobus: "vivaaerobus.svg",
+};
+
 const AIRLINES: Record<string, AirlineInfo> = {
   AAL: { airline: "American Airlines", logoType: "AAL" },
   ACA: { airline: "Air Canada", logoType: "DEFAULT" },
   AFR: { airline: "Air France", logoType: "AFR" },
-  AAY: { airline: "Allegiant Air", logoType: "DEFAULT" },
+  AAY: { airline: "Allegiant Air", logoType: "AAY" },
   ASA: { airline: "Alaska Airlines", logoType: "ASA" },
   ASH: { airline: "United Express", logoType: "UAL" },
   BAW: { airline: "British Airways", logoType: "BAW" },
@@ -169,6 +174,7 @@ const AIRLINES: Record<string, AirlineInfo> = {
   UAL: { airline: "United Airlines", logoType: "UAL" },
   UPS: { airline: "UPS Airlines", logoType: "DEFAULT" },
   VIR: { airline: "Virgin Atlantic", logoType: "DEFAULT" },
+  VIV: { airline: "VivaAerobus", logoType: "VIV" },
   VOI: { airline: "Volaris", logoType: "DEFAULT" },
   WN: { airline: "Southwest Airlines", logoType: "SWA" },
 };
@@ -177,6 +183,7 @@ const LOGO_IDENTIFIERS: Record<string, string> = {
   AAL: "american-airlines",
   ACA: "air-canada",
   AFR: "air-france",
+  AAY: "allegiant-air",
   ASA: "alaska-airlines",
   BAW: "british-airways",
   CFS: "contour-airlines",
@@ -197,6 +204,7 @@ const LOGO_IDENTIFIERS: Record<string, string> = {
   UAE: "emirates",
   UAL: "united-airlines",
   VIR: "virgin-atlantic",
+  VIV: "vivaaerobus",
   VOI: "volaris",
   WMT: "wizz-air",
   WUK: "wizz-air",
@@ -367,6 +375,15 @@ function slugifyAirlineName(name: string) {
 }
 
 async function readLogoAsset(slug: string) {
+  const extraFilename = EXTRA_LOGO_FILENAMES[slug];
+  if (extraFilename) {
+    try {
+      return await readFile(join(process.cwd(), "assets", "airline-logos-extra", extraFilename), "utf8");
+    } catch {
+      // Fall through to the package asset set.
+    }
+  }
+
   const assetDir = join(
     process.cwd(),
     "node_modules",
