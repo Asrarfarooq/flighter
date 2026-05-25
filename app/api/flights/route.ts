@@ -18,6 +18,8 @@ const MIN_NEAREST_FLIGHTS = 6;
 const ROUTE_CACHE_TTL_MS = 30 * 60 * 1000;
 const ROUTE_MISS_CACHE_TTL_MS = 10 * 60 * 1000;
 
+type DisplayMode = "balanced" | "commercial" | "near" | "routes";
+
 type OpenSkyState = [
   string,
   string | null,
@@ -330,6 +332,10 @@ function shouldLookupRoute(callsign: string) {
   const prefix = getCallsignPrefix(normalized);
 
   return Boolean(AIRLINES[prefix] && /\d/.test(normalized) && !/^N[0-9]/.test(normalized));
+}
+
+function isCommercialFlight(flight: Flight) {
+  return shouldLookupRoute(flight.callsign);
 }
 
 function getAircraftLabel(category: number | null) {
@@ -656,7 +662,29 @@ async function enrichRoutes(flights: Flight[]) {
   return enriched;
 }
 
-function selectDisplayFlights(flights: Flight[]) {
+function selectDisplayFlights(flights: Flight[], mode: DisplayMode) {
+  if (mode === "near") {
+    return flights.slice(0, MAX_FLIGHTS);
+  }
+
+  if (mode === "commercial") {
+    const commercialFlights = flights.filter(isCommercialFlight);
+    return (commercialFlights.length > 0 ? commercialFlights : flights).slice(0, MAX_FLIGHTS);
+  }
+
+  if (mode === "routes") {
+    const selected = new Map<string, Flight>();
+    const routeFlights = flights.filter((flight) => flight.route);
+    const commercialFlights = flights.filter(isCommercialFlight);
+
+    for (const flight of [...routeFlights, ...commercialFlights, ...flights]) {
+      if (selected.size >= MAX_FLIGHTS) break;
+      selected.set(getFlightIdentityKey(flight), flight);
+    }
+
+    return Array.from(selected.values());
+  }
+
   const nearest = flights.slice(0, Math.min(MIN_NEAREST_FLIGHTS, flights.length));
   const selected = new Map(nearest.map((flight) => [getFlightIdentityKey(flight), flight]));
 
@@ -689,6 +717,16 @@ function selectDisplayFlights(flights: Flight[]) {
 
 function getFlightIdentityKey(flight: Flight) {
   return flight.callsign || `${flight.latitude.toFixed(3)},${flight.longitude.toFixed(3)}`;
+}
+
+function normalizeDisplayMode(value: unknown): DisplayMode {
+  const mode = String(value || "").trim().toLowerCase();
+
+  if (mode === "commercial" || mode === "near" || mode === "routes") {
+    return mode;
+  }
+
+  return "balanced";
 }
 
 function mapStateToFlight(state: OpenSkyState, observerLat: number, observerLng: number): Flight | null {
@@ -915,6 +953,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { latitude, longitude } = body;
+    const mode = normalizeDisplayMode(body.mode);
 
     if (latitude === undefined || longitude === undefined) {
       return NextResponse.json(
@@ -947,7 +986,10 @@ export async function POST(req: NextRequest) {
     }
 
     const bestAttempt = attempts[attempts.length - 1];
-    const enrichedFlights = selectDisplayFlights(await enrichRoutes(bestAttempt.flights));
+    const enrichedCandidates = await enrichRoutes(bestAttempt.flights);
+    const enrichedFlights = selectDisplayFlights(enrichedCandidates, mode);
+    const routeCount = enrichedFlights.filter((flight) => flight.route).length;
+    const commercialCount = enrichedFlights.filter(isCommercialFlight).length;
 
     return NextResponse.json({
       success: true,
@@ -955,6 +997,10 @@ export async function POST(req: NextRequest) {
       flights: enrichedFlights,
       source: bestAttempt.source,
       rawCount: bestAttempt.rawCount,
+      mode,
+      candidateCount: enrichedCandidates.length,
+      routeCount,
+      commercialCount,
       providers: attempts.map((attempt) => ({
         source: attempt.source,
         count: attempt.flights.length,

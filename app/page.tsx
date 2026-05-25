@@ -21,6 +21,23 @@ interface Flight {
   bearing: number;
 }
 
+type DisplayMode = "balanced" | "commercial" | "near" | "routes";
+
+interface FlightApiMeta {
+  source: string;
+  rawCount: number;
+  routeCount: number;
+  commercialCount: number;
+  candidateCount: number;
+  mode: DisplayMode;
+  providers: Array<{ source: string; count: number; rawCount: number }>;
+}
+
+interface UrlOptions {
+  mode: DisplayMode;
+  debug: boolean;
+}
+
 const DEFAULT_COORDS = { latitude: 30.2672, longitude: -97.7431 };
 
 // LED grid configuration
@@ -32,6 +49,15 @@ const LOGO_X = 1;
 const LOGO_Y = 0;
 const TEXT_X = 46;
 const TEXT_WIDTH = COLS - TEXT_X;
+const HELP_HITBOX = { x: 124, y: 60, width: 3, height: 4 };
+const HELP_PANEL = { x: 25, y: 11, width: 78, height: 42 };
+const HELP_PAGES = [
+  { command: "NEAR", value: "=1", label: "CLOSEST" },
+  { command: "ROUTES", value: "=1", label: "ROUTED" },
+  { command: "COM", value: "=1", label: "AIRLINE" },
+  { command: "DEBUG", value: "=1", label: "DIAG" },
+  { command: "LAT", value: "+LON", label: "PIN" },
+];
 
 const LED_COLORS: Record<number, { fill: string; glow: string; core: string }> = {
   1: { fill: "#E61C1C", glow: "rgba(230, 28, 28, 0.75)", core: "#FFFFFF" },
@@ -81,6 +107,22 @@ function drawString(grid: number[][], str: string, x: number, y: number, scale: 
     drawChar(grid, str[i], currX, y, scale, colorIndex);
     currX += (5 + 1) * scale; // Glyphs are 5 columns + 1 col spacing
   }
+}
+
+function getStringWidth(str: string, scale: number) {
+  return str.length === 0 ? 0 : str.length * (6 * scale) - scale;
+}
+
+function drawCenteredString(
+  grid: number[][],
+  str: string,
+  centerX: number,
+  y: number,
+  scale: number,
+  colorIndex: number
+) {
+  const x = Math.round(centerX - getStringWidth(str, scale) / 2);
+  drawString(grid, str, x, y, scale, colorIndex);
 }
 
 function drawScrollString(
@@ -206,6 +248,101 @@ function toMph(kph: number) {
   return kph * 0.621371;
 }
 
+function parseUrlOptions(): UrlOptions {
+  if (typeof window === "undefined") {
+    return { mode: "balanced", debug: false };
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const rawMode = (params.get("mode") || "").trim().toLowerCase();
+  let mode: DisplayMode = "balanced";
+
+  if (rawMode === "commercial" || params.get("commercial") === "1" || params.get("com") === "1") {
+    mode = "commercial";
+  } else if (rawMode === "near" || params.get("near") === "1") {
+    mode = "near";
+  } else if (rawMode === "routes" || params.get("routes") === "1") {
+    mode = "routes";
+  }
+
+  return {
+    mode,
+    debug: params.get("debug") === "1",
+  };
+}
+
+function clearGridRect(grid: number[][], x: number, y: number, width: number, height: number) {
+  for (let row = y; row < y + height; row++) {
+    for (let col = x; col < x + width; col++) {
+      if (row >= 0 && row < ROWS && col >= 0 && col < COLS) {
+        grid[row][col] = 0;
+      }
+    }
+  }
+}
+
+function drawGridBorder(grid: number[][], x: number, y: number, width: number, height: number, colorIndex: number) {
+  for (let col = x; col < x + width; col++) {
+    if (col >= 0 && col < COLS) {
+      if (y >= 0 && y < ROWS) grid[y][col] = colorIndex;
+      const bottom = y + height - 1;
+      if (bottom >= 0 && bottom < ROWS) grid[bottom][col] = colorIndex;
+    }
+  }
+
+  for (let row = y; row < y + height; row++) {
+    if (row >= 0 && row < ROWS) {
+      if (x >= 0 && x < COLS) grid[row][x] = colorIndex;
+      const right = x + width - 1;
+      if (right >= 0 && right < COLS) grid[row][right] = colorIndex;
+    }
+  }
+}
+
+function drawHelpIcon(grid: number[][], active: boolean) {
+  const x = HELP_HITBOX.x;
+  const y = HELP_HITBOX.y;
+  const color = active ? 4 : 2;
+  const glyph = [
+    "010",
+    "000",
+    "010",
+    "010",
+  ];
+
+  clearGridRect(grid, x - 1, y - 1, HELP_HITBOX.width + 2, HELP_HITBOX.height + 2);
+
+  for (let row = 0; row < glyph.length; row++) {
+    for (let col = 0; col < glyph[row].length; col++) {
+      if (glyph[row][col] === "1") {
+        grid[y + row][x + col] = color;
+      }
+    }
+  }
+}
+
+function drawHelpOverlay(grid: number[][]) {
+  clearGridRect(grid, HELP_PANEL.x - 2, HELP_PANEL.y - 2, HELP_PANEL.width + 4, HELP_PANEL.height + 4);
+  drawGridBorder(grid, HELP_PANEL.x, HELP_PANEL.y, HELP_PANEL.width, HELP_PANEL.height, 4);
+
+  const page = HELP_PAGES[Math.floor(Date.now() / 2600) % HELP_PAGES.length];
+  const centerX = HELP_PANEL.x + HELP_PANEL.width / 2;
+
+  drawCenteredString(grid, "URL", centerX, HELP_PANEL.y + 4, 1, 4);
+  drawCenteredString(grid, page.command, centerX, HELP_PANEL.y + 14, 1, 2);
+  drawCenteredString(grid, page.value, centerX, HELP_PANEL.y + 24, 1, 2);
+  drawCenteredString(grid, page.label, centerX, HELP_PANEL.y + 34, 1, 2);
+}
+
+function isHelpGridPoint(x: number, y: number) {
+  return (
+    x >= HELP_HITBOX.x &&
+    x < HELP_HITBOX.x + HELP_HITBOX.width &&
+    y >= HELP_HITBOX.y &&
+    y < HELP_HITBOX.y + HELP_HITBOX.height
+  );
+}
+
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -217,11 +354,22 @@ export default function Home() {
   const [loadingFlights, setLoadingFlights] = useState<boolean>(true);
   const [activeFlightIndex, setActiveFlightIndex] = useState<number>(0);
   const [screenTimeRemaining, setScreenTimeRemaining] = useState<number>(100);
+  const [showHelp, setShowHelp] = useState<boolean>(false);
+  const [urlOptions, setUrlOptions] = useState<UrlOptions>({ mode: "balanced", debug: false });
+  const [apiMeta, setApiMeta] = useState<FlightApiMeta | null>(null);
 
   const lastStateChangeRef = useRef<number>(0);
 
   useEffect(() => {
     lastStateChangeRef.current = Date.now();
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setUrlOptions(parseUrlOptions());
+    }, 0);
+
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -330,11 +478,21 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           latitude: coords.latitude,
-          longitude: coords.longitude
+          longitude: coords.longitude,
+          mode: urlOptions.mode,
         }),
       });
       const data = await res.json();
       if (data.success && Array.isArray(data.flights)) {
+        setApiMeta({
+          source: String(data.source || "unknown"),
+          rawCount: Number(data.rawCount || 0),
+          routeCount: Number(data.routeCount || 0),
+          commercialCount: Number(data.commercialCount || 0),
+          candidateCount: Number(data.candidateCount || 0),
+          mode: data.mode || urlOptions.mode,
+          providers: Array.isArray(data.providers) ? data.providers : [],
+        });
         if (data.flights.length > 0) {
           setFlights(data.flights);
           setActiveFlightIndex(0);
@@ -349,7 +507,7 @@ export default function Home() {
     } finally {
       setLoadingFlights(false);
     }
-  }, [coords]);
+  }, [coords, urlOptions.mode]);
 
   const triggerGPSRequest = useCallback(() => {
     const setUrlCoords = () => {
@@ -488,9 +646,11 @@ export default function Home() {
         for (let row = 0; row < ROWS; row += 2) {
           pixelGrid[row][sweep] = 2;
         }
-        drawString(pixelGrid, "LOADING...", 38, 27, 1, 2);
+        const dots = ".".repeat(Math.floor(Date.now() / 450) % 4);
+        drawCenteredString(pixelGrid, "LOADING" + dots, COLS / 2, 27, 1, 2);
       } else if (flights.length === 0) {
-        drawString(pixelGrid, "LOADING...", 38, 27, 1, 2);
+        const dots = ".".repeat(Math.floor(Date.now() / 450) % 4);
+        drawCenteredString(pixelGrid, "LOADING" + dots, COLS / 2, 27, 1, 2);
       } else if (activeFlight) {
         // --- 2. RENDER ACTIVE FLIGHT DETAILS ---
         const showImperial = Math.floor((Date.now() - lastStateChangeRef.current) / 9000) % 2 === 1;
@@ -536,6 +696,28 @@ export default function Home() {
         }
       }
 
+      if (urlOptions.debug && apiMeta) {
+        const debugLine =
+          "SRC:" +
+          apiMeta.source.replace(/_/g, "-").toUpperCase().slice(0, 12) +
+          ",M:" +
+          apiMeta.mode.toUpperCase().slice(0, 4) +
+          ",F:" +
+          flights.length +
+          ",R:" +
+          apiMeta.routeCount +
+          ",C:" +
+          apiMeta.commercialCount;
+        clearGridRect(pixelGrid, 0, 56, COLS, 8);
+        drawScrollString(pixelGrid, debugLine, 3, 56, 122, 1, 4, 300);
+      }
+
+      clearGridRect(pixelGrid, HELP_HITBOX.x - 1, HELP_HITBOX.y - 1, HELP_HITBOX.width + 2, HELP_HITBOX.height + 2);
+      if (showHelp) {
+        drawHelpOverlay(pixelGrid);
+      }
+      drawHelpIcon(pixelGrid, showHelp);
+
       // Handle the 150ms instant step-flicker transition on state updates
       const now = Date.now();
       const isFlickering = now - lastStateChangeRef.current < 150;
@@ -558,17 +740,43 @@ export default function Home() {
       ctx.fillStyle = "#000000"; // True pitch black background
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      const cellW = canvas.width / COLS;
-      const cellH = canvas.height / ROWS;
-      const radius = Math.min(cellW, cellH) * 0.44;
+      const boardW = Math.min(canvas.width, canvas.height * 2);
+      const boardH = boardW / 2;
+      const boardX = (canvas.width - boardW) / 2;
+      const boardY = (canvas.height - boardH) / 2;
+      const cell = boardW / COLS;
+      const radius = cell * 0.44;
+
+      const drawUnlitLed = (px: number, py: number) => {
+        ctx.beginPath();
+        ctx.arc(px, py, radius * 0.75, 0, 2 * Math.PI);
+        ctx.fillStyle = "#121212";
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(px, py, radius * 0.22, 0, 2 * Math.PI);
+        ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+        ctx.fill();
+      };
+
+      const startCol = Math.floor(-boardX / cell) - 1;
+      const endCol = Math.ceil((canvas.width - boardX) / cell) + 1;
+      const startRow = Math.floor(-boardY / cell) - 1;
+      const endRow = Math.ceil((canvas.height - boardY) / cell) + 1;
+
+      for (let r = startRow; r <= endRow; r++) {
+        for (let c = startCol; c <= endCol; c++) {
+          drawUnlitLed(boardX + c * cell + cell / 2, boardY + r * cell + cell / 2);
+        }
+      }
 
       for (let r = 0; r < ROWS; r++) {
         for (let c = 0; c < COLS; c++) {
-          const px = c * cellW + cellW / 2;
-          const py = r * cellH + cellH / 2;
           const v = pixelGrid[r][c];
 
           if (v > 0) {
+            const px = boardX + c * cell + cell / 2;
+            const py = boardY + r * cell + cell / 2;
             const ledColor = LED_COLORS[v] || LED_COLORS[2];
             
             // Replicate physical glow halo using canvas drop shadows
@@ -588,18 +796,6 @@ export default function Home() {
             ctx.arc(px, py, radius * 0.35, 0, 2 * Math.PI);
             ctx.fillStyle = ledColor.core;
             ctx.fill();
-          } else {
-            // Faint unlit physical LED ghost pixel (#121212)
-            ctx.beginPath();
-            ctx.arc(px, py, radius * 0.75, 0, 2 * Math.PI);
-            ctx.fillStyle = "#121212";
-            ctx.fill();
-
-            // Tiny physical dark center represents sub-pixel diode core depth
-            ctx.beginPath();
-            ctx.arc(px, py, radius * 0.22, 0, 2 * Math.PI);
-            ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
-            ctx.fill();
           }
         }
       }
@@ -615,7 +811,7 @@ export default function Home() {
     localFrameId = requestAnimationFrame(render);
 
     return () => cancelAnimationFrame(localFrameId);
-  }, [flights, activeFlightIndex, loadingFlights, screenTimeRemaining]);
+  }, [flights, activeFlightIndex, loadingFlights, screenTimeRemaining, showHelp, urlOptions.debug, apiMeta]);
 
   // Adjust canvas physical sizes dynamically
   useEffect(() => {
@@ -645,9 +841,55 @@ export default function Home() {
     };
   }, []);
 
+  const getGridPoint = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    const boardW = Math.min(rect.width, rect.height * 2);
+    const boardH = boardW / 2;
+    const boardX = (rect.width - boardW) / 2;
+    const boardY = (rect.height - boardH) / 2;
+    const localX = event.clientX - rect.left - boardX;
+    const localY = event.clientY - rect.top - boardY;
+
+    return {
+      x: (localX / boardW) * COLS,
+      y: (localY / boardH) * ROWS,
+    };
+  }, []);
+
+  const handlePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const point = getGridPoint(event);
+    setShowHelp(Boolean(point && isHelpGridPoint(point.x, point.y)));
+  }, [getGridPoint]);
+
+  const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const point = getGridPoint(event);
+    if (point && isHelpGridPoint(point.x, point.y)) {
+      if (event.pointerType === "touch") {
+        setShowHelp((current) => !current);
+      } else {
+        setShowHelp(true);
+      }
+    } else if (event.pointerType === "touch") {
+      setShowHelp(false);
+    }
+  }, [getGridPoint]);
+
   return (
     <main className="flighter-stage select-none bg-black touch-none">
-      <div ref={containerRef} className="flighter-surface bg-black">
+      <div
+        ref={containerRef}
+        className="flighter-surface bg-black"
+        onPointerMove={handlePointerMove}
+        onPointerLeave={(event) => {
+          if (event.pointerType !== "touch") setShowHelp(false);
+        }}
+        onPointerDown={handlePointerDown}
+      >
         <canvas ref={canvasRef} className="block h-full w-full bg-black" />
       </div>
     </main>
