@@ -1,0 +1,5 @@
+{
+  "name": "LED Flight Radar Display",
+  "description": "A full-screen physically-simulated retro LED dotted display showing actual real-time flights flying near your location with dynamic transition speeds.",
+  "requestFramePermissions": ["geolocation"]
+}
