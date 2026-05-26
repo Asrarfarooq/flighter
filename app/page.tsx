@@ -38,8 +38,6 @@ interface UrlOptions {
   debug: boolean;
 }
 
-const DEFAULT_COORDS = { latitude: 30.2672, longitude: -97.7431 };
-
 // LED grid configuration
 const COLS = 128;
 const ROWS = 64;
@@ -348,7 +346,7 @@ export default function Home() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const logoMatrixCacheRef = useRef<Map<string, number[][]>>(new Map());
 
-  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(DEFAULT_COORDS);
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
 
   const [flights, setFlights] = useState<Flight[]>([]);
   const [loadingFlights, setLoadingFlights] = useState<boolean>(true);
@@ -534,7 +532,7 @@ export default function Home() {
       } catch (e: any) {
         console.warn("IP location fallback failed:", e.message || String(e));
       }
-      setCoords(DEFAULT_COORDS);
+      setCoords(null);
     };
 
     try {
